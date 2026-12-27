@@ -1,0 +1,2 @@
+add_lunch_combo dyanogen_n8000-userdebug
+add_lunch_combo dyanogen_n8000-eng

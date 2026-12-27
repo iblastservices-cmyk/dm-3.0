@@ -1,0 +1,26 @@
+name: Build DyanogenMod 3.0 Beta 1 ZIP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-zip:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Build Beta 1 ZIP
+        shell: bash
+        run: |
+          chmod +x build.sh
+          ./build.sh
+
+      - name: Upload ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DyanogenMod-3.0-Beta1-n8000
+          path: out/target/product/n8000/DyanogenMod-3.0-Beta1-n8000.zip
+          if-no-files-found: error

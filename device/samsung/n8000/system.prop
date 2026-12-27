@@ -1,0 +1,47 @@
+# begin build properties
+ro.build.id=DM3.0-BETA1
+ro.build.display.id=DyanogenMod-3.0-Beta1-n8000
+ro.build.version.incremental=beta1
+ro.build.version.sdk=13
+ro.build.version.codename=REL
+ro.build.version.release=3.2-beta1
+ro.build.version.security_patch=2026-12-01
+ro.build.date=2026-12-27
+ro.build.date.utc=1798396800
+ro.build.type=userdebug
+ro.build.user=iblast
+ro.build.host=github-actions
+ro.build.tags=test-keys
+ro.build.flavor=dyanogen_n8000-userdebug
+ro.build.characteristics=tablet
+
+ro.product.model=GT-N8000
+ro.product.brand=samsung
+ro.product.name=dyanogen_n8000
+ro.product.device=n8000
+ro.product.board=smdk4x12
+ro.product.cpu.abi=armeabi-v7a
+ro.product.cpu.abi2=armeabi
+ro.product.manufacturer=samsung
+ro.product.locale=en-US
+ro.product.locale.language=en
+ro.product.locale.region=US
+ro.board.platform=exynos4
+ro.build.product=n8000
+ro.build.description=dyanogen_n8000-userdebug 3.2-beta1 DM3.0-BETA1 beta1 test-keys
+ro.build.fingerprint=samsung/dyanogen_n8000/n8000:3.2-beta1/DM3.0-BETA1/beta1:userdebug/test-keys
+
+dalvik.vm.heapstartsize=8m
+dalvik.vm.heapgrowthsize=32m
+dalvik.vm.heapsize=128m
+dalvik.vm.heaptargetutilization=0.75
+dalvik.vm.heapminfree=512k
+dalvik.vm.heapmaxfree=2m
+dalvik.vm.dexopt-flags=m=y,v=n,o=v
+
+ro.sf.lcd_density=160
+debug.sf.hw=1
+ro.opengles.version=131072
+ro.kernel.android.checkjni=0
+persist.sys.timezone=Africa/Cairo
+# end build properties
