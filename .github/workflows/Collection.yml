@@ -1,4 +1,4 @@
-name: DyanogenMod 3.0 - Lab Test Pack (No Recovery Touch)
+name: Repo & Sources Collector Only
 
 on:
   workflow_dispatch:
@@ -7,12 +7,16 @@ on:
         description: "Branch to commit into (empty = current branch)"
         required: false
         default: ""
+      extra_repos:
+        description: "Optional space-separated owner/repo list"
+        required: false
+        default: ""
 
 permissions:
   contents: write
 
 jobs:
-  pack-test-zip:
+  collect-only:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -21,7 +25,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Prepare branch and staging folders
+      - name: Prepare target branch
         shell: bash
         run: |
           set -euo pipefail
@@ -37,100 +41,130 @@ jobs:
           fi
           echo "TARGET_BRANCH=$BRANCH" >> "$GITHUB_ENV"
 
-          mkdir -p out/target/product/n8000/pkg/META-INF/com/google/android \
-                   out/target/product/n8000/pkg/system/etc/dyanogenmod \
-                   out/target/product/n8000/pkg/system/app \
-                   out/target/product/n8000/pkg/system/vendor/firmware \
-                   custom_system custom_blobs custom_updater
+          mkdir -p collected/repos collected/raw collected/xda .tmp_clone
 
-      - name: Inject test files, props, and recovery-safe updater-script
+      - name: Collect raw files from GitHub
         shell: bash
         run: |
           set -euo pipefail
-          PKG="out/target/product/n8000/pkg"
+          fetch_raw() {
+            local repo="$1"
+            local branch="$2"
+            local filepath="$3"
+            local out="collected/raw/${repo//\//_}/${filepath}"
+            mkdir -p "$(dirname "$out")"
+            if curl -fsSL "https://raw.githubusercontent.com/${repo}/${branch}/${filepath}" -o "$out"; then
+              echo "OK raw: ${repo}:${filepath}"
+            else
+              echo "MISS raw: ${repo}:${filepath}"
+              rm -f "$out"
+            fi
+          }
 
-          # 1) build.prop تجريبي لهوية n8000
-          cat <<'PROP' > "$PKG/system/build.prop"
-          ro.build.id=DM3.0-LABTEST
-          ro.build.display.id=DyanogenMod-3.0-LabTest-n8000
-          ro.build.version.sdk=13
-          ro.build.version.release=3.2-labtest
-          ro.product.model=GT-N8000
-          ro.product.device=n8000
-          ro.board.platform=exynos4
-          ro.sf.lcd_density=160
-          PROP
+          fetch_raw "html6405/android_device_samsung_n8000" "master" "README.md"
+          fetch_raw "html6405/android_device_samsung_n8000" "master" "BoardConfig.mk"
+          fetch_raw "html6405/android_device_samsung_n8000" "master" "AndroidProducts.mk"
+          fetch_raw "x414e54/gt-n8000-kernel" "master" "README.md"
 
-          # 2) ملفات حشو اختبارية (لتكبير الحزمة واختبار استخراج /system)
+      - name: Clone & collect selected repositories (shallow)
+        env:
+          EXTRA_REPOS: ${{ inputs.extra_repos }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > collected/REPOS_REPORT.md
+          echo "# Collected Repositories Report" >> collected/REPOS_REPORT.md
+          echo "" >> collected/REPOS_REPORT.md
+          echo "| Repo | Status | Files |" >> collected/REPOS_REPORT.md
+          echo "|---|---|---|" >> collected/REPOS_REPORT.md
+
+          REPOS=(
+            "html6405/android_device_samsung_n8000"
+            "x414e54/gt-n8000-kernel"
+            "lwys-trash-oct23/froyocomb-real"
+          )
+
+          for r in ${EXTRA_REPOS:-}; do
+            REPOS+=("$r")
+          done
+
+          for repo in "${REPOS[@]}"; do
+            safe="${repo//\//_}"
+            dest=".tmp_clone/${safe}"
+            target="collected/repos/${safe}"
+            rm -rf "$dest" "$target"
+
+            if git clone --depth=1 "https://github.com/${repo}.git" "$dest" >/dev/null 2>&1; then
+              rm -rf "$dest/.git"
+              mkdir -p "$target"
+              cp -a "$dest/." "$target/"
+              count=$(find "$target" -type f | wc -l | tr -d ' ')
+              echo "| \`${repo}\` | OK | ${count} |" >> collected/REPOS_REPORT.md
+              echo "OK repo: ${repo} (${count} files)"
+            else
+              echo "| \`${repo}\` | FAIL/PRIVATE | 0 |" >> collected/REPOS_REPORT.md
+              echo "MISS repo: ${repo}"
+            fi
+          done
+
+          rm -rf .tmp_clone
+
+      - name: Collect XDA GT-N8000 threads (best effort)
+        shell: bash
+        run: |
+          set -euo pipefail
           python3 - <<'PYEOF'
-          import os, hashlib
+          import os, re, urllib.request
+          from html import unescape
 
-          base = "out/target/product/n8000/pkg/system"
-          os.makedirs(f"{base}/etc/dyanogenmod", exist_ok=True)
-          os.makedirs(f"{base}/app", exist_ok=True)
-          os.makedirs(f"{base}/vendor/firmware", exist_ok=True)
+          targets = [
+              ("n8000_dev_forum", "https://xdaforums.com/f/galaxy-note-10-1-android-development.1739/"),
+              ("n8000_lineage_16", "https://xdaforums.com/t/lineageos-16-0-android-9-for-gt-n8000-gt-n8010-gt-n8013-gt-n8020-final-version-eol.4182187/"),
+          ]
+          headers = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
+          summary = ["# XDA GT-N8000 Collection Summary", ""]
 
-          # ملفات تعريف/بيانات اختبارية بحجم واضح
-          for i in range(1, 6):
-              blob = os.urandom(256 * 1024)  # 256 KB لكل ملف
-              p = f"{base}/vendor/firmware/lab_blob_{i}.bin"
-              with open(p, "wb") as f:
-                  f.write(blob)
+          for slug, url in targets:
+              path = f"collected/xda/{slug}.md"
+              try:
+                  req = urllib.request.Request(url, headers=headers)
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      html = resp.read().decode("utf-8", errors="ignore")
+                  clean = re.sub(r"(?is)<(script|style|noscript).*?>.*?</\1>", " ", html)
+                  text = unescape(re.sub(r"(?s)<[^>]+>", "\n", clean))
+                  lines = [ln.strip() for ln in text.splitlines() if ln.strip()][:250]
+                  with open(path, "w", encoding="utf-8", newline="\n") as f:
+                      f.write(f"# {slug}\nSource: {url}\n\n" + "\n".join(lines) + "\n")
+                  summary.append(f"- OK: `{slug}`")
+              except Exception as e:
+                  with open(path, "w", encoding="utf-8", newline="\n") as f:
+                      f.write(f"# {slug}\nSource: {url}\n\nBlocked/Failed: {e}\n")
+                  summary.append(f"- BLOCKED/FAIL: `{slug}` ({e})")
 
-          # حزم اختبارية نصية/وهمية داخل system/app (للتجربة فقط وليست APK حقيقي)
-          for name in ("HoneyLabLauncher", "HoneyLabSettings", "HoneyLabTheme"):
-              p = f"{base}/app/{name}.txt"
-              with open(p, "w", encoding="utf-8") as f:
-                  f.write(f"Lab placeholder package: {name} for GT-N8000\n")
-
-          with open(f"{base}/etc/dyanogenmod/README_LAB.txt", "w", encoding="utf-8") as f:
-              f.write("Experimental TWRP test pack. Recovery partition is untouched.\n")
+          with open("collected/xda/SUMMARY.md", "w", encoding="utf-8", newline="\n") as f:
+              f.write("\n".join(summary) + "\n")
           PYEOF
 
-          # 3) دمج أي ملفات أضفتها أنت
-          [ -n "$(ls -A custom_system 2>/dev/null || true)" ] && cp -r custom_system/* "$PKG/system/"
-          [ -n "$(ls -A custom_blobs 2>/dev/null || true)" ] && cp -r custom_blobs/* "$PKG/system/vendor/firmware/"
+          find collected -type f | sort > collected/INDEX.txt
+          cat collected/REPOS_REPORT.md
 
-          # 4) updater-script يستهدف /system فقط (بدون لمس recovery أو boot)
-          if [ -f custom_updater/updater-script ]; then
-            if grep -qiE '(recovery|twrp|bootloader|radio|modem|dd[[:space:]]+if=)' custom_updater/updater-script; then
-              echo "ERROR: updater-script touches recovery/boot/radio!"
-              exit 1
-            fi
-            cp custom_updater/updater-script "$PKG/META-INF/com/google/android/updater-script"
-          else
-            cat <<'UPD' > "$PKG/META-INF/com/google/android/updater-script"
-          assert(getprop("ro.product.device") == "n8000" || getprop("ro.build.product") == "n8000" || getprop("ro.product.model") == "GT-N8000");
-          ui_print("=== DyanogenMod 3.0 Lab Test Pack ===");
-          ui_print("Target: /system only (Recovery untouched)");
-          mount("ext4", "EMMC", "/dev/block/platform/dw_mmc/by-name/SYSTEM", "/system");
-          package_extract_dir("system", "/system");
-          set_perm_recursive(0, 0, 0755, 0644, "/system/etc/dyanogenmod");
-          unmount("/system");
-          ui_print("Done.");
-          UPD
-          fi
-          [ -f custom_updater/update-binary ] && cp custom_updater/update-binary "$PKG/META-INF/com/google/android/update-binary"
+      - name: Upload collected files artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: collected-repos-only
+          path: collected/
+          if-no-files-found: warn
 
-      - name: Build ZIP and SHA256
+      - name: Commit & push collected files
         shell: bash
         run: |
           set -euo pipefail
-          OUT="out/target/product/n8000"
-          ZIP="$OUT/DyanogenMod-3.0-LabTest-n8000.zip"
-          (
-            cd "$OUT/pkg"
-            find . -type f | sort > "$PWD/../file_list.txt"
-            xargs -r sha256sum < "$PWD/../file_list.txt" > "$PWD/../SHA256SUMS.txt"
-            zip -rq "$PWD/../DyanogenMod-3.0-LabTest-n8000.zip" .
-          )
-          ls -lh "$ZIP" "$OUT/SHA256SUMS.txt"
-
-      - name: Upload test ZIP artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dyanogenmod-labtest-n8000
-          path: |
-            out/target/product/n8000/DyanogenMod-3.0-LabTest-n8000.zip
-            out/target/product/n8000/SHA256SUMS.txt
-          if-no-files-found: error
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add collected/
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: collect repositories, raw files, and XDA notes"
+            git push origin "HEAD:${TARGET_BRANCH}"
+          else
+            echo "No new changes to commit."
+          fi
