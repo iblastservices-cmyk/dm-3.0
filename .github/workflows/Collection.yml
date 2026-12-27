@@ -1,10 +1,10 @@
-name: DyanogenMod 3.0 Ultra - All-in-One Setup
+name: DyanogenMod 3.0 - Lab Test Pack (No Recovery Touch)
 
 on:
   workflow_dispatch:
     inputs:
       target_branch:
-        description: "Branch to push into (empty = current branch)"
+        description: "Branch to commit into (empty = current branch)"
         required: false
         default: ""
 
@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 jobs:
-  ultra-setup:
+  pack-test-zip:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -21,7 +21,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Prepare target branch
+      - name: Prepare branch and staging folders
         shell: bash
         run: |
           set -euo pipefail
@@ -37,207 +37,100 @@ jobs:
           fi
           echo "TARGET_BRANCH=$BRANCH" >> "$GITHUB_ENV"
 
-      - name: Aggregate references & generate complete workspace
+          mkdir -p out/target/product/n8000/pkg/META-INF/com/google/android \
+                   out/target/product/n8000/pkg/system/etc/dyanogenmod \
+                   out/target/product/n8000/pkg/system/app \
+                   out/target/product/n8000/pkg/system/vendor/firmware \
+                   custom_system custom_blobs custom_updater
+
+      - name: Inject test files, props, and recovery-safe updater-script
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p .tmp_agg sources_merged/device sources_merged/kernel sources_merged/refs .repo/local_manifests
-          : > /tmp/repo_rows.md
+          PKG="out/target/product/n8000/pkg"
 
-          fetch_repo() {
-            local name="$1"
-            local dest="$2"
-            local status="MISSING"
-            local commit="none"
-            if git clone --depth=1 "https://github.com/${name}.git" "$dest" >/dev/null 2>&1; then
-              commit=$(git -C "$dest" rev-parse --short HEAD 2>/dev/null || echo "unknown")
-              rm -rf "$dest/.git"
-              status="OK (${commit})"
-            fi
-            printf '| `%s` | %s |\n' "$name" "$status" >> /tmp/repo_rows.md
-          }
-
-          fetch_repo "html6405/android_device_samsung_n8000" ".tmp_agg/device_n8000"
-          fetch_repo "x414e54/gt-n8000-kernel" ".tmp_agg/kernel_n8000"
-          fetch_repo "lwys-trash-oct23/froyocomb-real" ".tmp_agg/froyocomb_ref"
-
-          [ -d ".tmp_agg/device_n8000" ] && cp -rn .tmp_agg/device_n8000/* sources_merged/device/ 2>/dev/null || true
-          [ -d ".tmp_agg/kernel_n8000" ] && cp -rn .tmp_agg/kernel_n8000/* sources_merged/kernel/ 2>/dev/null || true
-          [ -d ".tmp_agg/froyocomb_ref" ] && cp -rn .tmp_agg/froyocomb_ref/* sources_merged/refs/ 2>/dev/null || true
-          rm -rf .tmp_agg
-
-          python3 - <<'PYEOF'
-          import os, textwrap
-
-          def write_file(path, content):
-              os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-              with open(path, "w", encoding="utf-8", newline="\n") as f:
-                  f.write(textwrap.dedent(content).lstrip("\n"))
-
-          with open("/tmp/repo_rows.md", "r", encoding="utf-8") as r:
-              rows = r.read().strip()
-
-          write_file("SOURCES_REPORT.md", f"""
-          # DyanogenMod 3.0 Ultra — Sources Report (GT-N8000)
-
-          | Repository | Status |
-          |---|---|
-          {rows}
-
-          - Note: True Android 3.0 Honeycomb vendor blobs for Exynos 4412 (n8000) are not natively available; this workspace packages a Beta 1 test bundle and reference trees.
-          - External build workflow is written to `build.yml` at repo root to avoid GitHub's `.github/workflows/` push restriction.
-          """)
-
-          write_file(".repo/local_manifests/roomservice.xml", """
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <project path="device/samsung/n8000" name="html6405/android_device_samsung_n8000" remote="github" revision="master" />
-            <project path="kernel/samsung/smdk4412" name="x414e54/gt-n8000-kernel" remote="github" revision="master" />
-          </manifest>
-          """)
-
-          write_file("device/samsung/n8000/AndroidProducts.mk", """
-          PRODUCT_MAKEFILES := \\
-              $(LOCAL_DIR)/dyanogen_n8000.mk
-          """)
-
-          write_file("device/samsung/n8000/dyanogen_n8000.mk", """
-          LOCAL_PATH := device/samsung/n8000
-
-          PRODUCT_NAME := dyanogen_n8000
-          PRODUCT_DEVICE := n8000
-          PRODUCT_BRAND := samsung
-          PRODUCT_MODEL := GT-N8000
-          PRODUCT_MANUFACTURER := samsung
-          PRODUCT_RELEASE_NAME := DyanogenMod-3.0-Beta1
-          """)
-
-          write_file("device/samsung/n8000/BoardConfig.mk", """
-          TARGET_ARCH := arm
-          TARGET_CPU_ABI := armeabi-v7a
-          TARGET_CPU_ABI2 := armeabi
-          TARGET_CPU_VARIANT := cortex-a9
-          TARGET_BOARD_PLATFORM := exynos4
-          TARGET_BOOTLOADER_BOARD_NAME := smdk4x12
-          TARGET_NO_BOOTLOADER := true
-          TARGET_NO_RADIOIMAGE := true
-          """)
-
-          write_file("device/samsung/n8000/vendorsetup.sh", """
-          add_lunch_combo dyanogen_n8000-userdebug
-          add_lunch_combo dyanogen_n8000-eng
-          """)
-
-          write_file("device/samsung/n8000/system.prop", """
-          # begin build properties
-          ro.build.id=DM3.0-BETA1
-          ro.build.display.id=DyanogenMod-3.0-Beta1-n8000
-          ro.build.version.incremental=beta1
+          # 1) build.prop تجريبي لهوية n8000
+          cat <<'PROP' > "$PKG/system/build.prop"
+          ro.build.id=DM3.0-LABTEST
+          ro.build.display.id=DyanogenMod-3.0-LabTest-n8000
           ro.build.version.sdk=13
-          ro.build.version.codename=REL
-          ro.build.version.release=3.2-beta1
-          ro.build.version.security_patch=2026-12-01
-          ro.build.date=2026-12-27
-          ro.build.date.utc=1798396800
-          ro.build.type=userdebug
-          ro.build.user=iblast
-          ro.build.host=github-actions
-          ro.build.tags=test-keys
-          ro.build.flavor=dyanogen_n8000-userdebug
-          ro.build.characteristics=tablet
-
+          ro.build.version.release=3.2-labtest
           ro.product.model=GT-N8000
-          ro.product.brand=samsung
-          ro.product.name=dyanogen_n8000
           ro.product.device=n8000
-          ro.product.board=smdk4x12
-          ro.product.cpu.abi=armeabi-v7a
-          ro.product.cpu.abi2=armeabi
-          ro.product.manufacturer=samsung
-          ro.product.locale=en-US
-          ro.product.locale.language=en
-          ro.product.locale.region=US
           ro.board.platform=exynos4
-          ro.build.product=n8000
-          ro.build.description=dyanogen_n8000-userdebug 3.2-beta1 DM3.0-BETA1 beta1 test-keys
-          ro.build.fingerprint=samsung/dyanogen_n8000/n8000:3.2-beta1/DM3.0-BETA1/beta1:userdebug/test-keys
-
-          dalvik.vm.heapstartsize=8m
-          dalvik.vm.heapgrowthsize=32m
-          dalvik.vm.heapsize=128m
-          dalvik.vm.heaptargetutilization=0.75
-          dalvik.vm.heapminfree=512k
-          dalvik.vm.heapmaxfree=2m
-          dalvik.vm.dexopt-flags=m=y,v=n,o=v
-
           ro.sf.lcd_density=160
-          debug.sf.hw=1
-          ro.opengles.version=131072
-          ro.kernel.android.checkjni=0
-          persist.sys.timezone=Africa/Cairo
-          # end build properties
-          """)
+          PROP
 
-          write_file("device/samsung/n8000/configs/README.txt", "# Beta 1 configs\n")
-          write_file("device/samsung/n8000/prebuilt/README.txt", "# Beta 1 prebuilt\n")
-          write_file("kernel/samsung/n8000/README.txt", "# Kernel placeholder\n")
-          write_file("vendor/samsung/n8000/README.txt", "# Vendor placeholder\n")
+          # 2) ملفات حشو اختبارية (لتكبير الحزمة واختبار استخراج /system)
+          python3 - <<'PYEOF'
+          import os, hashlib
 
-          write_file("build.sh", """
-          #!/usr/bin/env bash
+          base = "out/target/product/n8000/pkg/system"
+          os.makedirs(f"{base}/etc/dyanogenmod", exist_ok=True)
+          os.makedirs(f"{base}/app", exist_ok=True)
+          os.makedirs(f"{base}/vendor/firmware", exist_ok=True)
+
+          # ملفات تعريف/بيانات اختبارية بحجم واضح
+          for i in range(1, 6):
+              blob = os.urandom(256 * 1024)  # 256 KB لكل ملف
+              p = f"{base}/vendor/firmware/lab_blob_{i}.bin"
+              with open(p, "wb") as f:
+                  f.write(blob)
+
+          # حزم اختبارية نصية/وهمية داخل system/app (للتجربة فقط وليست APK حقيقي)
+          for name in ("HoneyLabLauncher", "HoneyLabSettings", "HoneyLabTheme"):
+              p = f"{base}/app/{name}.txt"
+              with open(p, "w", encoding="utf-8") as f:
+                  f.write(f"Lab placeholder package: {name} for GT-N8000\n")
+
+          with open(f"{base}/etc/dyanogenmod/README_LAB.txt", "w", encoding="utf-8") as f:
+              f.write("Experimental TWRP test pack. Recovery partition is untouched.\n")
+          PYEOF
+
+          # 3) دمج أي ملفات أضفتها أنت
+          [ -n "$(ls -A custom_system 2>/dev/null || true)" ] && cp -r custom_system/* "$PKG/system/"
+          [ -n "$(ls -A custom_blobs 2>/dev/null || true)" ] && cp -r custom_blobs/* "$PKG/system/vendor/firmware/"
+
+          # 4) updater-script يستهدف /system فقط (بدون لمس recovery أو boot)
+          if [ -f custom_updater/updater-script ]; then
+            if grep -qiE '(recovery|twrp|bootloader|radio|modem|dd[[:space:]]+if=)' custom_updater/updater-script; then
+              echo "ERROR: updater-script touches recovery/boot/radio!"
+              exit 1
+            fi
+            cp custom_updater/updater-script "$PKG/META-INF/com/google/android/updater-script"
+          else
+            cat <<'UPD' > "$PKG/META-INF/com/google/android/updater-script"
+          assert(getprop("ro.product.device") == "n8000" || getprop("ro.build.product") == "n8000" || getprop("ro.product.model") == "GT-N8000");
+          ui_print("=== DyanogenMod 3.0 Lab Test Pack ===");
+          ui_print("Target: /system only (Recovery untouched)");
+          mount("ext4", "EMMC", "/dev/block/platform/dw_mmc/by-name/SYSTEM", "/system");
+          package_extract_dir("system", "/system");
+          set_perm_recursive(0, 0, 0755, 0644, "/system/etc/dyanogenmod");
+          unmount("/system");
+          ui_print("Done.");
+          UPD
+          fi
+          [ -f custom_updater/update-binary ] && cp custom_updater/update-binary "$PKG/META-INF/com/google/android/update-binary"
+
+      - name: Build ZIP and SHA256
+        shell: bash
+        run: |
           set -euo pipefail
           OUT="out/target/product/n8000"
-          mkdir -p "$OUT/META-INF/com/google/android" "$OUT/system"
-          cp device/samsung/n8000/system.prop "$OUT/system/build.prop"
-          cat <<'UPD' > "$OUT/META-INF/com/google/android/updater-script"
-          assert(getprop("ro.product.device") == "n8000" || getprop("ro.build.product") == "n8000" || getprop("ro.product.model") == "GT-N8000");
-          ui_print("DyanogenMod 3.0 Beta 1 - GT-N8000 (Test Package)");
-          UPD
-          (cd "$OUT" && zip -r DyanogenMod-3.0-Beta1-n8000.zip META-INF system)
-          echo "Packaged: $OUT/DyanogenMod-3.0-Beta1-n8000.zip"
-          """)
+          ZIP="$OUT/DyanogenMod-3.0-LabTest-n8000.zip"
+          (
+            cd "$OUT/pkg"
+            find . -type f | sort > "$PWD/../file_list.txt"
+            xargs -r sha256sum < "$PWD/../file_list.txt" > "$PWD/../SHA256SUMS.txt"
+            zip -rq "$PWD/../DyanogenMod-3.0-LabTest-n8000.zip" .
+          )
+          ls -lh "$ZIP" "$OUT/SHA256SUMS.txt"
 
-          write_file("build.yml", """
-          name: Build DyanogenMod 3.0 Beta 1 ZIP
-
-          on:
-            workflow_dispatch:
-
-          jobs:
-            build-zip:
-              runs-on: ubuntu-latest
-              steps:
-                - name: Checkout branch
-                  uses: actions/checkout@v4
-                  with:
-                    persist-credentials: false
-
-                - name: Build Beta 1 ZIP
-                  shell: bash
-                  run: |
-                    chmod +x build.sh
-                    ./build.sh
-
-                - name: Upload ZIP artifact
-                  uses: actions/upload-artifact@v4
-                  with:
-                    name: DyanogenMod-3.0-Beta1-n8000
-                    path: out/target/product/n8000/DyanogenMod-3.0-Beta1-n8000.zip
-                    if-no-files-found: error
-          """)
-          PYEOF
-          chmod +x build.sh
-
-      - name: Commit and push everything
-        shell: bash
-        run: |
-          set -euo pipefail
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add SOURCES_REPORT.md .repo/local_manifests/roomservice.xml device/samsung/n8000/ kernel/samsung/n8000/ vendor/samsung/n8000/ sources_merged/ build.sh build.yml
-          if ! git diff --staged --quiet; then
-            git commit -m "feat(dm-3.0): ultra all-in-one setup with external build.yml"
-            git push origin "HEAD:${TARGET_BRANCH}"
-          else
-            echo "No changes to commit."
-          fi
+      - name: Upload test ZIP artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dyanogenmod-labtest-n8000
+          path: |
+            out/target/product/n8000/DyanogenMod-3.0-LabTest-n8000.zip
+            out/target/product/n8000/SHA256SUMS.txt
+          if-no-files-found: error
