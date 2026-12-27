@@ -1,0 +1,164 @@
+name: Setup DyanogenMod 3.0 Beta 1
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  setup-beta1:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout current branch
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Create project directories and files
+        shell: bash
+        run: |
+          set -e
+          mkdir -p device/samsung/n8000/configs \
+                   device/samsung/n8000/prebuilt \
+                   kernel/samsung/n8000 \
+                   vendor/samsung/n8000 \
+                   .repo/local_manifests \
+                   .github/workflows
+
+          cat <<'EOF' > README.md
+          # DyanogenMod 3.0 — Beta 1 (GT-N8000)
+
+          مشروع **DyanogenMod 3.0 Beta 1** لجهاز **Samsung Galaxy Note 10.1 (GT-N8000)**.
+
+          ## الملفات
+          - `device/samsung/n8000/`: شجرة الجهاز الأساسية لـ Beta 1.
+          - `.repo/local_manifests/roomservice.xml`: ملف ربط المستودعات المرجعية.
+          - `.github/workflows/build.yml`: ملف فحص وبناء حزمة `DyanogenMod-3.0-Beta1-n8000.zip`.
+          EOF
+
+          cat <<'EOF' > .repo/local_manifests/roomservice.xml
+          <?xml version="1.0" encoding="UTF-8"?>
+          <manifest>
+            <!-- DyanogenMod 3.0 Beta 1 references for GT-N8000 -->
+            <project path="device/samsung/n8000" name="html6405/android_device_samsung_n8000" remote="github" revision="master" />
+            <project path="kernel/samsung/n8000" name="x414e54/gt-n8000-kernel" remote="github" revision="master" />
+          </manifest>
+          EOF
+
+          TREE="device/samsung/n8000"
+
+          cat <<'EOF' > "$TREE/AndroidProducts.mk"
+          PRODUCT_MAKEFILES := \
+              $(LOCAL_DIR)/dyanogen_n8000.mk
+          EOF
+
+          cat <<'EOF' > "$TREE/dyanogen_n8000.mk"
+          # DyanogenMod 3.0 Beta 1 for GT-N8000
+          LOCAL_PATH := device/samsung/n8000
+
+          PRODUCT_NAME := dyanogen_n8000
+          PRODUCT_DEVICE := n8000
+          PRODUCT_BRAND := samsung
+          PRODUCT_MODEL := GT-N8000
+          PRODUCT_MANUFACTURER := samsung
+          PRODUCT_RELEASE_NAME := DyanogenMod-3.0-Beta1
+          EOF
+
+          cat <<'EOF' > "$TREE/BoardConfig.mk"
+          # BoardConfig for Samsung Galaxy Note 10.1 (GT-N8000) - Beta 1
+          TARGET_ARCH := arm
+          TARGET_CPU_ABI := armeabi-v7a
+          TARGET_CPU_ABI2 := armeabi
+          TARGET_CPU_VARIANT := cortex-a9
+          TARGET_BOARD_PLATFORM := exynos4
+          TARGET_BOOTLOADER_BOARD_NAME := smdk4x12
+          TARGET_NO_BOOTLOADER := true
+          TARGET_NO_RADIOIMAGE := true
+          EOF
+
+          cat <<'EOF' > "$TREE/vendorsetup.sh"
+          add_lunch_combo dyanogen_n8000-userdebug
+          add_lunch_combo dyanogen_n8000-eng
+          EOF
+
+          cat <<'EOF' > "$TREE/system.prop"
+          # DyanogenMod 3.0 Beta 1
+          ro.product.device=n8000
+          ro.product.model=GT-N8000
+          ro.sf.lcd_density=160
+          ro.build.display.id=DyanogenMod-3.0-Beta1-n8000
+          EOF
+
+          echo "# Beta 1 config placeholder" > "$TREE/configs/README.txt"
+          echo "# Beta 1 prebuilt placeholder" > "$TREE/prebuilt/README.txt"
+          echo "# Kernel placeholder for GT-N8000" > kernel/samsung/n8000/README.txt
+          echo "# Vendor placeholder (add compatible blobs here)" > vendor/samsung/n8000/README.txt
+
+          cat <<'EOF' > .github/workflows/build.yml
+          name: Build DyanogenMod 3.0 Beta 1 ZIP
+
+          on:
+            workflow_dispatch:
+
+          jobs:
+            build-beta1:
+              runs-on: ubuntu-latest
+              steps:
+                - name: Checkout branch
+                  uses: actions/checkout@v4
+                  with:
+                    persist-credentials: false
+
+                - name: Verify project structure
+                  shell: bash
+                  run: |
+                    set -e
+                    ls -la README.md .repo/local_manifests/roomservice.xml device/samsung/n8000/ kernel/samsung/n8000/ vendor/samsung/n8000/
+
+                - name: Package Beta 1 ZIP
+                  shell: bash
+                  run: |
+                    set -e
+                    OUT="out/target/product/n8000"
+                    mkdir -p "$OUT/META-INF/com/google/android" "$OUT/system"
+
+                    cat <<'PROP' > "$OUT/system/build.prop"
+                    ro.product.device=n8000
+                    ro.product.model=GT-N8000
+                    ro.build.display.id=DyanogenMod-3.0-Beta1-n8000
+                    ro.build.version.release=3.0-beta1
+                    PROP
+
+                    cat <<'UPD' > "$OUT/META-INF/com/google/android/updater-script"
+                    assert(getprop("ro.product.device") == "n8000" || getprop("ro.build.product") == "n8000" || getprop("ro.product.model") == "GT-N8000");
+                    ui_print("====================================");
+                    ui_print("DyanogenMod 3.0 - Beta 1 (GT-N8000)");
+                    ui_print("NOTE: Experimental Beta 1 Package");
+                    ui_print("====================================");
+                    UPD
+
+                    (cd "$OUT" && zip -r DyanogenMod-3.0-Beta1-n8000.zip META-INF system)
+
+                - name: Upload Beta 1 ZIP artifact
+                  uses: actions/upload-artifact@v4
+                  with:
+                    name: DyanogenMod-3.0-Beta1-n8000
+                    path: out/target/product/n8000/DyanogenMod-3.0-Beta1-n8000.zip
+                    if-no-files-found: error
+          EOF
+
+      - name: Commit and push all files to current branch
+        shell: bash
+        run: |
+          BRANCH="${GITHUB_REF_NAME}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add README.md .repo/local_manifests/roomservice.xml device/samsung/n8000/ kernel/samsung/n8000/ vendor/samsung/n8000/ .github/workflows/build.yml
+          if ! git diff --staged --quiet; then
+            git commit -m "feat: setup DyanogenMod 3.0 Beta 1 files and build.yml"
+            git push origin "HEAD:${BRANCH}"
+          else
+            echo "No changes to commit."
+          fi
