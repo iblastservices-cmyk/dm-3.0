@@ -1,4 +1,4 @@
-name: DyanogenMod 3.0 All Apps Generator
+name: DyanogenMod 3.0 Mega Workspace (All-in-One)
 
 on:
   workflow_dispatch:
@@ -7,29 +7,85 @@ on:
         description: "Target branch (empty = current)"
         required: false
         default: ""
-      rom_tag:
-        description: "ROM identity tag"
+      rom_name:
+        description: "ROM display name"
         required: false
-        default: "DyanogenMod-3.0-n8000"
+        default: "DyanogenMod"
+      version_label:
+        description: "Version label"
+        required: false
+        default: "3.0"
+      author_name:
+        description: "Author / maintainer"
+        required: false
+        default: "iBlast"
+      accent_hex:
+        description: "Accent hex color"
+        required: false
+        default: "#00B8D4"
 
 permissions:
   contents: write
 
 jobs:
-  generate-apps:
+  mega-workspace:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Prepare folders
+      - name: Install ImageMagick and zip
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dm_work/audio dm_work/apps dm_work/out
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq imagemagick zip
+
+      - name: Prepare workspace directories
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dm_work/repos \
+                   dm_work/audio \
+                   dm_work/wallpapers \
+                   dm_work/bootanim/part0 \
+                   dm_work/bootanim/part1 \
+                   dm_work/system/etc/dyanogenmod \
+                   dm_work/system/media \
+                   dm_work/theme \
+                   dm_work/apps \
+                   dm_work/scripts \
+                   dm_work/out
+
+      - name: Clone reference repos (best effort)
+        shell: bash
+        run: |
+          set -euo pipefail
+          : > dm_work/out/clone.log
+          repos=(
+            "https://github.com/html6405/android_device_samsung_n8000.git"
+            "https://github.com/x414e54/gt-n8000-kernel.git"
+          )
+          for u in "${repos[@]}"; do
+            name="$(basename "$u" .git)"
+            if git clone --depth=1 "$u" "dm_work/repos/$name" >/dev/null 2>&1; then
+              rm -rf "dm_work/repos/$name/.git"
+              echo "CLONED: $name" | tee -a dm_work/out/clone.log
+            else
+              echo "FAILED: $name" | tee -a dm_work/out/clone.log
+            fi
+          done
+
+      - name: Copy user-provided resources if present
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -d "resources_in/wallpapers" ] && cp -a resources_in/wallpapers/. dm_work/wallpapers/ 2>/dev/null || true
+          [ -d "resources_in/audio" ] && cp -a resources_in/audio/. dm_work/audio/ 2>/dev/null || true
+          [ -d "resources_in/theme" ] && cp -a resources_in/theme/. dm_work/theme/ 2>/dev/null || true
 
       - name: Generate WAV audio assets
         shell: bash
@@ -56,73 +112,157 @@ jobs:
           make_wav("dm_work/audio/alarm_dm.wav", 880.00, 1.5)
           PY
 
-      - name: Generate all DyanogenMod apps
+      - name: Generate wallpapers, bootanimation, identity, and theme XML
         env:
-          ROM_TAG: ${{ inputs.rom_tag }}
+          ROM_NAME: ${{ inputs.rom_name }}
+          VER_LABEL: ${{ inputs.version_label }}
+          AUTHOR_NAME: ${{ inputs.author_name }}
+          ACCENT_HEX: ${{ inputs.accent_hex }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          convert -size 1280x800 "radial-gradient:${ACCENT_HEX}-#091018" \
+            -gravity center -fill white -pointsize 54 \
+            -annotate +0-30 "${ROM_NAME} ${VER_LABEL}" \
+            -fill "#B2EBF2" -pointsize 26 \
+            -annotate +0+40 "GT-N8000  |  ${AUTHOR_NAME}" \
+            dm_work/wallpapers/dyanogenmod_dark.png
+
+          convert -size 1280x800 "plasma:fractal" -blur 0x8 -modulate 70,90,100 \
+            -fill "#050a10" -colorize 55% \
+            dm_work/wallpapers/dyanogenmod_mesh.png
+
+          for i in 01 02 03 04; do
+            convert -size 1280x800 xc:"#060b11" \
+              -stroke "${ACCENT_HEX}" -strokewidth 4 -fill none \
+              -draw "circle 640,400 $((640 + 10#${i}*28)),400" \
+              -fill white -pointsize 46 -gravity center \
+              -annotate +0+140 "${ROM_NAME} ${VER_LABEL}" \
+              "dm_work/bootanim/part0/frame_${i}.png"
+          done
+
+          for i in 01 02; do
+            convert -size 1280x800 xc:"#060b11" \
+              -stroke "${ACCENT_HEX}" -strokewidth 6 -fill none \
+              -draw "circle 640,400 $((640 + 10#${i}*36)),400" \
+              -fill "#80DEEA" -pointsize 48 -gravity center \
+              -annotate +0+140 "${ROM_NAME} ${VER_LABEL}" \
+              "dm_work/bootanim/part1/loop_${i}.png"
+          done
+
+          cat <<'DESC' > dm_work/bootanim/desc.txt
+          1280 800 24
+          p 1 0 part0
+          p 0 0 part1
+          DESC
+
+          (
+            cd dm_work/bootanim
+            zip -0 -r ../system/media/bootanimation.zip desc.txt part0 part1
+          )
+
+          cat <<EOF > dm_work/system/etc/dyanogenmod/identity.prop
+          ro.dyanogenmod.name=${ROM_NAME}
+          ro.dyanogenmod.version=${VER_LABEL}
+          ro.dyanogenmod.author=${AUTHOR_NAME}
+          ro.dyanogenmod.device=GT-N8000
+          ro.dyanogenmod.accent=${ACCENT_HEX}
+          EOF
+
+          cat <<EOF > dm_work/theme/theme.json
+          {
+            "rom": "${ROM_NAME}",
+            "version": "${VER_LABEL}",
+            "device": "GT-N8000",
+            "resolution": "1280x800",
+            "accent": "${ACCENT_HEX}",
+            "author": "${AUTHOR_NAME}"
+          }
+          EOF
+
+          cat <<EOF > dm_work/theme/colors.xml
+          <resources>
+            <color name="dm_accent">${ACCENT_HEX}</color>
+            <color name="dm_bg_dark">#060B11</color>
+            <color name="dm_text_light">#E0F7FA</color>
+          </resources>
+          EOF
+
+      - name: Generate all DyanogenMod apps (manifest, XML layout, icon, Java)
+        env:
+          ROM_NAME: ${{ inputs.rom_name }}
+          VER_LABEL: ${{ inputs.version_label }}
+          ACCENT_HEX: ${{ inputs.accent_hex }}
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json, os
+          import json, os, subprocess
 
-          rom_tag = os.environ["ROM_TAG"]
+          rom_tag = f"{os.environ['ROM_NAME']}-{os.environ['VER_LABEL']}-GT-N8000"
+          accent = os.environ["ACCENT_HEX"]
           audio_files = sorted(os.listdir("dm_work/audio")) if os.path.isdir("dm_work/audio") else []
 
           apps = [
-              (
-                  "DMInfo",
-                  "com.iblast.dminfo",
-                  "Device & ROM identity inspector",
-                  f"Device=GT-N8000;ROM={rom_tag};Arch=Exynos4412",
-              ),
-              (
-                  "DMTheme",
-                  "com.iblast.dmtheme",
-                  "Honeycomb accent & wallpaper presets",
-                  "Accent=#00B8D4;Resolution=1280x800;Mode=DarkMesh",
-              ),
-              (
-                  "DMSound",
-                  "com.iblast.dmsound",
-                  "Generated ringtones, notifications & alarms",
-                  "Audio=" + ",".join(audio_files),
-              ),
-              (
-                  "DMSystem",
-                  "com.iblast.dmsystem",
-                  "Battery & memory telemetry reader",
-                  "Reads=/proc/meminfo,/sys/class/power_supply/battery",
-              ),
+              ("DMInfo", "com.iblast.dminfo", "Device & ROM identity inspector", f"Device=GT-N8000;ROM={rom_tag};Arch=Exynos4412"),
+              ("DMTheme", "com.iblast.dmtheme", "Honeycomb accent & wallpaper presets", f"Accent={accent};Resolution=1280x800;Mode=DarkMesh"),
+              ("DMSound", "com.iblast.dmsound", "Generated ringtones, notifications & alarms", "Audio=" + ",".join(audio_files)),
+              ("DMSystem", "com.iblast.dmsystem", "Battery & memory telemetry reader", "Reads=/proc/meminfo,/sys/class/power_supply/battery"),
           ]
 
           index = []
-          for name, pkg, desc, payload in apps:
+          for idx, (name, pkg, desc, payload) in enumerate(apps, start=1):
               base = f"dm_work/apps/{name}/src/main"
               pkg_dir = pkg.replace(".", "/")
               java_dir = f"{base}/java/{pkg_dir}"
-              res_dir = f"{base}/res/values"
+              res_values = f"{base}/res/values"
+              res_layout = f"{base}/res/layout"
+              res_mipmap = f"{base}/res/mipmap-hdpi"
               os.makedirs(java_dir, exist_ok=True)
-              os.makedirs(res_dir, exist_ok=True)
+              os.makedirs(res_values, exist_ok=True)
+              os.makedirs(res_layout, exist_ok=True)
+              os.makedirs(res_mipmap, exist_ok=True)
+
+              subprocess.run([
+                  "convert", "-size", "96x96", f"xc:{accent}",
+                  "-fill", "#060B11", "-gravity", "center", "-pointsize", "42",
+                  "-annotate", "+0+0", name[2:3] if len(name) > 2 else name[:1],
+                  f"{res_mipmap}/ic_launcher.png"
+              ], check=True)
 
               with open(f"{base}/AndroidManifest.xml", "w", encoding="utf-8") as f:
                   f.write(
-                      f'<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                      '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
                       f'    package="{pkg}">\n'
-                      f'  <application android:label="@string/app_name" />\n'
-                      f'</manifest>\n'
+                      '  <application android:label="@string/app_name" android:icon="@mipmap/ic_launcher">\n'
+                      '    <activity android:name=".MainActivity" android:exported="true">\n'
+                      '      <intent-filter>\n'
+                      '        <action android:name="android.intent.action.MAIN" />\n'
+                      '        <category android:name="android.intent.category.LAUNCHER" />\n'
+                      '      </intent-filter>\n'
+                      '    </activity>\n'
+                      '  </application>\n'
+                      '</manifest>\n'
                   )
 
-              with open(f"{res_dir}/strings.xml", "w", encoding="utf-8") as f:
+              with open(f"{res_layout}/activity_main.xml", "w", encoding="utf-8") as f:
+                  f.write(
+                      '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                      '    android:layout_width="match_parent"\n'
+                      '    android:layout_height="match_parent"\n'
+                      '    android:orientation="vertical"\n'
+                      '    android:padding="24dp">\n'
+                      '  <TextView android:id="@+id/title" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/app_name" />\n'
+                      '  <TextView android:id="@+id/payload" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/dm_payload" />\n'
+                      '</LinearLayout>\n'
+                  )
+
+              with open(f"{res_values}/strings.xml", "w", encoding="utf-8") as f:
                   f.write(
                       f'<resources>\n'
                       f'  <string name="app_name">{name}</string>\n'
                       f'  <string name="app_desc">{desc}</string>\n'
-                      f'</resources>\n'
-                  )
-
-              with open(f"{res_dir}/config.xml", "w", encoding="utf-8") as f:
-                  f.write(
-                      f'<resources>\n'
                       f'  <string name="dm_payload">{payload}</string>\n'
                       f'</resources>\n'
                   )
@@ -130,27 +270,38 @@ jobs:
               with open(f"{java_dir}/AppController.java", "w", encoding="utf-8") as f:
                   f.write(
                       f'package {pkg};\n\n'
-                      f'public class AppController {{\n'
+                      'public class AppController {\n'
                       f'  public static final String NAME = "{name}";\n'
                       f'  public static final String PAYLOAD = "{payload}";\n\n'
-                      f'  public String summary() {{\n'
-                      f'    return NAME + " -> " + PAYLOAD;\n'
-                      f'  }}\n'
-                      f'}}\n'
+                      '  public String summary() {\n'
+                      '    return NAME + " -> " + PAYLOAD;\n'
+                      '  }\n'
+                      '}\n'
                   )
 
-              index.append({"name": name, "package": pkg, "description": desc, "payload": payload})
+              with open(f"{java_dir}/MainActivity.java", "w", encoding="utf-8") as f:
+                  f.write(
+                      f'package {pkg};\n\n'
+                      'public class MainActivity {\n'
+                      '  public static void main(String[] args) {\n'
+                      '    AppController ctrl = new AppController();\n'
+                      '    System.out.println(ctrl.summary());\n'
+                      '  }\n'
+                      '}\n'
+                  )
+
+              index.append({"id": idx, "name": name, "package": pkg, "description": desc, "payload": payload})
 
           with open("dm_work/apps/apps_manifest.json", "w", encoding="utf-8") as f:
               json.dump({"rom_tag": rom_tag, "apps": index}, f, indent=2)
           PY
 
-      - name: Compile Java classes & check Android APK tools
+      - name: Compile Java classes & audit APK toolchain
         shell: bash
         run: |
           set -euo pipefail
           {
-            echo "=== APK Tooling Check ==="
+            echo "=== APK Tooling Audit ==="
             for tool in javac jar aapt2 d8 zipalign apksigner; do
               if command -v "$tool" >/dev/null 2>&1; then
                 echo "FOUND: $tool -> $(command -v "$tool")"
@@ -158,12 +309,6 @@ jobs:
                 echo "MISSING: $tool"
               fi
             done
-            if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/platforms" ]; then
-              echo "ANDROID_HOME=$ANDROID_HOME"
-              ls -la "$ANDROID_HOME/platforms" || true
-            else
-              echo "MISSING: android.jar (no ANDROID_HOME/platforms on runner)"
-            fi
           } | tee dm_work/out/apk_tools.log
 
           if command -v javac >/dev/null 2>&1; then
@@ -171,30 +316,60 @@ jobs:
             find dm_work/apps -name "*.java" > dm_work/out/sources.list
             javac -d dm_work/out/classes @dm_work/out/sources.list
             jar --create --file dm_work/out/dyanogenmod-apps-controllers.jar -C dm_work/out/classes .
-            echo "BUILT: dm_work/out/dyanogenmod-apps-controllers.jar"
           fi
 
-      - name: Package apps bundle & checksums
+      - name: Write build entry script wiring cloned repos and assets
         env:
-          ROM_TAG: ${{ inputs.rom_tag }}
+          ROM_NAME: ${{ inputs.rom_name }}
+          VER_LABEL: ${{ inputs.version_label }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat <<EOF > dm_work/scripts/build_n8000.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+          ROOT_DIR="\$(cd "\$(dirname "\$0")/.." && pwd)"
+          echo "=== ${ROM_NAME} ${VER_LABEL} (GT-N8000) build entry ==="
+          echo "Repos:"
+          ls -la "\$ROOT_DIR/repos" || true
+          echo "Audio:"
+          ls -la "\$ROOT_DIR/audio" || true
+          echo "Wallpapers:"
+          ls -la "\$ROOT_DIR/wallpapers" || true
+          echo "Apps:"
+          ls -la "\$ROOT_DIR/apps" || true
+          if [ -f "build/envsetup.sh" ]; then
+            source build/envsetup.sh
+            lunch full_n8000-userdebug || true
+          else
+            echo "No AOSP build/envsetup.sh in workspace; aborting before fake ROM ZIP."
+            exit 2
+          fi
+          EOF
+          chmod +x dm_work/scripts/build_n8000.sh
+
+      - name: Pack bundle & SHA256 checksums
+        env:
+          ROM_NAME: ${{ inputs.rom_name }}
+          VER_LABEL: ${{ inputs.version_label }}
         shell: bash
         run: |
           set -euo pipefail
           (
             cd dm_work
-            find apps audio out -type f | sort > out/apps_manifest.txt
-            sha256sum $(grep -v '^out/SHA256SUMS_APPS' out/apps_manifest.txt) > out/SHA256SUMS_APPS.txt
-            zip -rq "out/${ROM_TAG}-all-apps.zip" apps audio out/apk_tools.log out/apps_manifest.txt out/SHA256SUMS_APPS.txt
+            find repos audio wallpapers system theme apps scripts out -type f | sort > out/manifest.txt
+            xargs -r sha256sum < out/manifest.txt > out/SHA256SUMS.txt
+            zip -rq "out/${ROM_NAME}-${VER_LABEL}-n8000-workspace.zip" repos audio wallpapers system theme apps scripts out/clone.log out/apk_tools.log out/manifest.txt out/SHA256SUMS.txt
           )
           ls -lh dm_work/out/
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: dyanogenmod-3.0-all-apps
+          name: dyanogenmod-mega-workspace
           path: dm_work/out/*
 
-      - name: Commit apps to repo
+      - name: Commit and push workspace to repository
         env:
           INPUT_BRANCH: ${{ inputs.branch }}
         shell: bash
@@ -206,6 +381,6 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add dm_work/
           if ! git diff --staged --quiet; then
-            git commit -m "feat: generate all DyanogenMod 3.0 app modules and tooling report"
+            git commit -m "feat: generate DyanogenMod 3.0 mega workspace assets, apps, and build script"
             git push origin "HEAD:${BR}"
           fi
