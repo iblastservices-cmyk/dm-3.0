@@ -1,212 +1,211 @@
-name: Setup DyanogenMod 3.0 Beta 1
+name: DyanogenMod 3.0 All Apps Generator
 
 on:
   workflow_dispatch:
+    inputs:
+      branch:
+        description: "Target branch (empty = current)"
+        required: false
+        default: ""
+      rom_tag:
+        description: "ROM identity tag"
+        required: false
+        default: "DyanogenMod-3.0-n8000"
 
 permissions:
   contents: write
 
 jobs:
-  setup-beta1:
+  generate-apps:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout current branch
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           persist-credentials: true
 
-      - name: Create project directories, complete build.prop, and build template
+      - name: Prepare folders
         shell: bash
         run: |
-          set -e
-          python3 - <<'PYEOF'
-          import os, textwrap
+          set -euo pipefail
+          mkdir -p dm_work/audio dm_work/apps dm_work/out
 
-          def write_file(path, content):
-              os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-              with open(path, "w", encoding="utf-8", newline="\n") as f:
-                  f.write(textwrap.dedent(content).lstrip("\n"))
-
-          write_file("README.md", """
-          # DyanogenMod 3.0 — Beta 1 (GT-N8000)
-
-          مشروع **DyanogenMod 3.0 Beta 1** لجهاز **Samsung Galaxy Note 10.1 (GT-N8000)**.
-
-          ## الملفات
-          - `device/samsung/n8000/`: شجرة الجهاز الأساسية لـ Beta 1.
-          - `.repo/local_manifests/roomservice.xml`: ملف ربط المستودعات المرجعية.
-          - `build_templates/build.yml`: قالب workflow البناء (انسخه إلى `.github/workflows/build.yml` يدوياً لأن `GITHUB_TOKEN` لا يملك صلاحية تعديل workflows).
-          """)
-
-          write_file(".repo/local_manifests/roomservice.xml", """
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <!-- DyanogenMod 3.0 Beta 1 references for GT-N8000 -->
-            <project path="device/samsung/n8000" name="html6405/android_device_samsung_n8000" remote="github" revision="master" />
-            <project path="kernel/samsung/n8000" name="x414e54/gt-n8000-kernel" remote="github" revision="master" />
-          </manifest>
-          """)
-
-          write_file("device/samsung/n8000/AndroidProducts.mk", """
-          PRODUCT_MAKEFILES := \\
-              $(LOCAL_DIR)/dyanogen_n8000.mk
-          """)
-
-          write_file("device/samsung/n8000/dyanogen_n8000.mk", """
-          # DyanogenMod 3.0 Beta 1 for GT-N8000
-          LOCAL_PATH := device/samsung/n8000
-
-          PRODUCT_NAME := dyanogen_n8000
-          PRODUCT_DEVICE := n8000
-          PRODUCT_BRAND := samsung
-          PRODUCT_MODEL := GT-N8000
-          PRODUCT_MANUFACTURER := samsung
-          PRODUCT_RELEASE_NAME := DyanogenMod-3.0-Beta1
-          """)
-
-          write_file("device/samsung/n8000/BoardConfig.mk", """
-          # BoardConfig for Samsung Galaxy Note 10.1 (GT-N8000) - Beta 1
-          TARGET_ARCH := arm
-          TARGET_CPU_ABI := armeabi-v7a
-          TARGET_CPU_ABI2 := armeabi
-          TARGET_CPU_VARIANT := cortex-a9
-          TARGET_BOARD_PLATFORM := exynos4
-          TARGET_BOOTLOADER_BOARD_NAME := smdk4x12
-          TARGET_NO_BOOTLOADER := true
-          TARGET_NO_RADIOIMAGE := true
-          """)
-
-          write_file("device/samsung/n8000/vendorsetup.sh", """
-          add_lunch_combo dyanogen_n8000-userdebug
-          add_lunch_combo dyanogen_n8000-eng
-          """)
-
-          full_build_prop = """
-          # begin build properties
-          ro.build.id=DM3.0-BETA1
-          ro.build.display.id=DyanogenMod-3.0-Beta1-n8000
-          ro.build.version.incremental=beta1
-          ro.build.version.sdk=13
-          ro.build.version.codename=REL
-          ro.build.version.release=3.2-beta1
-          ro.build.version.security_patch=2026-12-01
-          ro.build.date=2026-12-27
-          ro.build.date.utc=1798396800
-          ro.build.type=userdebug
-          ro.build.user=builder
-          ro.build.host=github-actions
-          ro.build.tags=test-keys
-          ro.build.flavor=dyanogen_n8000-userdebug
-          ro.build.characteristics=tablet
-
-          # product properties
-          ro.product.model=GT-N8000
-          ro.product.brand=samsung
-          ro.product.name=dyanogen_n8000
-          ro.product.device=n8000
-          ro.product.board=smdk4x12
-          ro.product.cpu.abi=armeabi-v7a
-          ro.product.cpu.abi2=armeabi
-          ro.product.manufacturer=samsung
-          ro.product.locale=en-US
-          ro.product.locale.language=en
-          ro.product.locale.region=US
-          ro.wifi.channels=
-          ro.board.platform=exynos4
-          ro.build.product=n8000
-          ro.build.description=dyanogen_n8000-userdebug 3.2-beta1 DM3.0-BETA1 beta1 test-keys
-          ro.build.fingerprint=samsung/dyanogen_n8000/n8000:3.2-beta1/DM3.0-BETA1/beta1:userdebug/test-keys
-
-          # dalvik / runtime
-          dalvik.vm.heapstartsize=8m
-          dalvik.vm.heapgrowthsize=32m
-          dalvik.vm.heapsize=128m
-          dalvik.vm.heaptargetutilization=0.75
-          dalvik.vm.heapminfree=512k
-          dalvik.vm.heapmaxfree=2m
-          dalvik.vm.dexopt-flags=m=y,v=n,o=v
-
-          # display / UI
-          ro.sf.lcd_density=160
-          ro.config.notification_sound=OnTheHunt.ogg
-          ro.config.alarm_alert=Alarm_Classic.ogg
-          persist.sys.timezone=Africa/Cairo
-
-          # graphics / hardware flags
-          debug.sf.hw=1
-          ro.opengles.version=131072
-          ro.kernel.android.checkjni=0
-          # end build properties
-          """
-
-          write_file("device/samsung/n8000/system.prop", full_build_prop)
-          write_file("device/samsung/n8000/configs/README.txt", "# Beta 1 config placeholder\n")
-          write_file("device/samsung/n8000/prebuilt/README.txt", "# Beta 1 prebuilt placeholder\n")
-          write_file("kernel/samsung/n8000/README.txt", "# Kernel placeholder for GT-N8000\n")
-          write_file("vendor/samsung/n8000/README.txt", "# Vendor placeholder (add compatible blobs here)\n")
-
-          build_yml = """
-          name: Build DyanogenMod 3.0 Beta 1 ZIP
-
-          on:
-            workflow_dispatch:
-
-          jobs:
-            build-beta1:
-              runs-on: ubuntu-latest
-              steps:
-                - name: Checkout branch
-                  uses: actions/checkout@v4
-                  with:
-                    persist-credentials: false
-
-                - name: Verify project structure
-                  shell: bash
-                  run: |
-                    set -e
-                    ls -la README.md .repo/local_manifests/roomservice.xml device/samsung/n8000/ kernel/samsung/n8000/ vendor/samsung/n8000/
-
-                - name: Package Beta 1 ZIP
-                  shell: bash
-                  run: |
-                    set -e
-                    OUT="out/target/product/n8000"
-                    mkdir -p "$OUT/META-INF/com/google/android" "$OUT/system"
-
-                    cp device/samsung/n8000/system.prop "$OUT/system/build.prop"
-
-                    printf '%s\\n' \\
-                      'assert(getprop("ro.product.device") == "n8000" || getprop("ro.build.product") == "n8000" || getprop("ro.product.model") == "GT-N8000");' \\
-                      'ui_print("====================================");' \\
-                      'ui_print("DyanogenMod 3.0 - Beta 1 (GT-N8000)");' \\
-                      'ui_print("NOTE: Experimental Beta 1 Package");' \\
-                      'ui_print("====================================");' \\
-                      > "$OUT/META-INF/com/google/android/updater-script"
-
-                    (cd "$OUT" && zip -r DyanogenMod-3.0-Beta1-n8000.zip META-INF system)
-
-                - name: Upload Beta 1 ZIP artifact
-                  uses: actions/upload-artifact@v4
-                  with:
-                    name: DyanogenMod-3.0-Beta1-n8000
-                    path: out/target/product/n8000/DyanogenMod-3.0-Beta1-n8000.zip
-                    if-no-files-found: error
-          """
-
-          write_file("build_templates/build.yml", build_yml)
-          PYEOF
-
-      - name: Commit and push all files to current branch
+      - name: Generate WAV audio assets
         shell: bash
         run: |
-          BRANCH="${GITHUB_REF_NAME}"
+          set -euo pipefail
+          python3 - <<'PY'
+          import math, os, struct, wave
+
+          def make_wav(path, freq, dur=0.6, rate=22050):
+              os.makedirs(os.path.dirname(path), exist_ok=True)
+              with wave.open(path, "w") as w:
+                  w.setnchannels(1)
+                  w.setsampwidth(2)
+                  w.setframerate(rate)
+                  frames = bytearray()
+                  for i in range(int(rate * dur)):
+                      env = min(1.0, i / (rate * 0.05), (rate * dur - i) / (rate * 0.1))
+                      val = int(16000 * env * math.sin(2 * math.pi * freq * i / rate))
+                      frames += struct.pack("<h", val)
+                  w.writeframes(frames)
+
+          make_wav("dm_work/audio/ringtone_dm.wav", 523.25, 1.2)
+          make_wav("dm_work/audio/notif_dm.wav", 783.99, 0.35)
+          make_wav("dm_work/audio/alarm_dm.wav", 880.00, 1.5)
+          PY
+
+      - name: Generate all DyanogenMod apps
+        env:
+          ROM_TAG: ${{ inputs.rom_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+
+          rom_tag = os.environ["ROM_TAG"]
+          audio_files = sorted(os.listdir("dm_work/audio")) if os.path.isdir("dm_work/audio") else []
+
+          apps = [
+              (
+                  "DMInfo",
+                  "com.iblast.dminfo",
+                  "Device & ROM identity inspector",
+                  f"Device=GT-N8000;ROM={rom_tag};Arch=Exynos4412",
+              ),
+              (
+                  "DMTheme",
+                  "com.iblast.dmtheme",
+                  "Honeycomb accent & wallpaper presets",
+                  "Accent=#00B8D4;Resolution=1280x800;Mode=DarkMesh",
+              ),
+              (
+                  "DMSound",
+                  "com.iblast.dmsound",
+                  "Generated ringtones, notifications & alarms",
+                  "Audio=" + ",".join(audio_files),
+              ),
+              (
+                  "DMSystem",
+                  "com.iblast.dmsystem",
+                  "Battery & memory telemetry reader",
+                  "Reads=/proc/meminfo,/sys/class/power_supply/battery",
+              ),
+          ]
+
+          index = []
+          for name, pkg, desc, payload in apps:
+              base = f"dm_work/apps/{name}/src/main"
+              pkg_dir = pkg.replace(".", "/")
+              java_dir = f"{base}/java/{pkg_dir}"
+              res_dir = f"{base}/res/values"
+              os.makedirs(java_dir, exist_ok=True)
+              os.makedirs(res_dir, exist_ok=True)
+
+              with open(f"{base}/AndroidManifest.xml", "w", encoding="utf-8") as f:
+                  f.write(
+                      f'<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+                      f'    package="{pkg}">\n'
+                      f'  <application android:label="@string/app_name" />\n'
+                      f'</manifest>\n'
+                  )
+
+              with open(f"{res_dir}/strings.xml", "w", encoding="utf-8") as f:
+                  f.write(
+                      f'<resources>\n'
+                      f'  <string name="app_name">{name}</string>\n'
+                      f'  <string name="app_desc">{desc}</string>\n'
+                      f'</resources>\n'
+                  )
+
+              with open(f"{res_dir}/config.xml", "w", encoding="utf-8") as f:
+                  f.write(
+                      f'<resources>\n'
+                      f'  <string name="dm_payload">{payload}</string>\n'
+                      f'</resources>\n'
+                  )
+
+              with open(f"{java_dir}/AppController.java", "w", encoding="utf-8") as f:
+                  f.write(
+                      f'package {pkg};\n\n'
+                      f'public class AppController {{\n'
+                      f'  public static final String NAME = "{name}";\n'
+                      f'  public static final String PAYLOAD = "{payload}";\n\n'
+                      f'  public String summary() {{\n'
+                      f'    return NAME + " -> " + PAYLOAD;\n'
+                      f'  }}\n'
+                      f'}}\n'
+                  )
+
+              index.append({"name": name, "package": pkg, "description": desc, "payload": payload})
+
+          with open("dm_work/apps/apps_manifest.json", "w", encoding="utf-8") as f:
+              json.dump({"rom_tag": rom_tag, "apps": index}, f, indent=2)
+          PY
+
+      - name: Compile Java classes & check Android APK tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "=== APK Tooling Check ==="
+            for tool in javac jar aapt2 d8 zipalign apksigner; do
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "FOUND: $tool -> $(command -v "$tool")"
+              else
+                echo "MISSING: $tool"
+              fi
+            done
+            if [ -n "${ANDROID_HOME:-}" ] && [ -d "$ANDROID_HOME/platforms" ]; then
+              echo "ANDROID_HOME=$ANDROID_HOME"
+              ls -la "$ANDROID_HOME/platforms" || true
+            else
+              echo "MISSING: android.jar (no ANDROID_HOME/platforms on runner)"
+            fi
+          } | tee dm_work/out/apk_tools.log
+
+          if command -v javac >/dev/null 2>&1; then
+            mkdir -p dm_work/out/classes
+            find dm_work/apps -name "*.java" > dm_work/out/sources.list
+            javac -d dm_work/out/classes @dm_work/out/sources.list
+            jar --create --file dm_work/out/dyanogenmod-apps-controllers.jar -C dm_work/out/classes .
+            echo "BUILT: dm_work/out/dyanogenmod-apps-controllers.jar"
+          fi
+
+      - name: Package apps bundle & checksums
+        env:
+          ROM_TAG: ${{ inputs.rom_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd dm_work
+            find apps audio out -type f | sort > out/apps_manifest.txt
+            sha256sum $(grep -v '^out/SHA256SUMS_APPS' out/apps_manifest.txt) > out/SHA256SUMS_APPS.txt
+            zip -rq "out/${ROM_TAG}-all-apps.zip" apps audio out/apk_tools.log out/apps_manifest.txt out/SHA256SUMS_APPS.txt
+          )
+          ls -lh dm_work/out/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dyanogenmod-3.0-all-apps
+          path: dm_work/out/*
+
+      - name: Commit apps to repo
+        env:
+          INPUT_BRANCH: ${{ inputs.branch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          BR="${INPUT_BRANCH:-${GITHUB_REF_NAME}}"
+          git checkout "$BR" 2>/dev/null || true
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add README.md .repo/local_manifests/roomservice.xml device/samsung/n8000/ kernel/samsung/n8000/ vendor/samsung/n8000/ build_templates/build.yml
+          git add dm_work/
           if ! git diff --staged --quiet; then
-            git commit -m "feat: setup DyanogenMod 3.0 Beta 1 files and build template"
-            git push origin "HEAD:${BRANCH}"
-          else
-            echo "No changes to commit."
+            git commit -m "feat: generate all DyanogenMod 3.0 app modules and tooling report"
+            git push origin "HEAD:${BR}"
           fi
